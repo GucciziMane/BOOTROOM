@@ -322,12 +322,12 @@ export async function GET(request: NextRequest) {
       // Après le marquage "parti" ci-dessus (qui touche aussi les joueurs ajoutés depuis ESPN au
       // passage précédent) : voir supplementSquadsFromEspn. Un échec ESPN ne fait jamais échouer
       // la synchro football-data de la compétition.
-      let espnSupplement: { added: number; reactivated: number; skippedLookalikes: number } | undefined;
+      let espnSupplement: { added: number; reactivated: number; skippedLookalikes: number; movedAway: string[] } | undefined;
       const espnSlug = ESPN_LEAGUE_SLUG[league.football_data_code];
       if (espnSlug) {
         try {
           const r = await supplementSquadsFromEspn(supabase, league.id, espnSlug);
-          espnSupplement = { added: r.added.length, reactivated: r.reactivated.length, skippedLookalikes: r.skippedLookalikes.length };
+          espnSupplement = { added: r.added.length, reactivated: r.reactivated.length, skippedLookalikes: r.skippedLookalikes.length, movedAway: r.movedAway };
         } catch {
           // ESPN indisponible : effectifs football-data seuls jusqu'au prochain passage.
         }

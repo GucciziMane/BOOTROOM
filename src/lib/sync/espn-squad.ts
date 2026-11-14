@@ -99,6 +99,8 @@ export interface EspnSquadSupplementResult {
   skippedLookalikes: string[];
   unmappedTeams: string[];
   errors: string[];
+  /** Joueur actif dans 2 clubs de la compétition, que l'ancien club ne liste plus chez ESPN. */
+  movedAway: string[];
 }
 
 /**
@@ -117,7 +119,15 @@ export async function supplementSquadsFromEspn(
   espnSlug: string,
   options: { dryRun?: boolean } = {}
 ): Promise<EspnSquadSupplementResult> {
-  const result: EspnSquadSupplementResult = { added: [], reactivated: [], skippedLookalikes: [], unmappedTeams: [], errors: [] };
+  const result: EspnSquadSupplementResult = {
+    added: [],
+    reactivated: [],
+    skippedLookalikes: [],
+    unmappedTeams: [],
+    errors: [],
+    movedAway: [],
+  };
+  const rosterNamesByTeamId = new Map<number, Set<string>>();
   const { data: teams } = await supabase.from("teams").select("id, name").eq("league_id", leagueId);
   if (!teams || teams.length === 0) return result;
 
@@ -136,6 +146,10 @@ export async function supplementSquadsFromEspn(
       continue;
     }
     if (roster.length === 0) continue;
+    rosterNamesByTeamId.set(
+      team.id,
+      new Set(roster.flatMap((a) => [a.displayName, a.fullName].filter((n): n is string => !!n).map(normalizeName)))
+    );
 
     const { data: players } = await supabase
       .from("players")
@@ -175,6 +189,45 @@ export async function supplementSquadsFromEspn(
       if (error) result.errors.push(`${team.name}: ${error.message}`);
       else result.added.push(...toInsert.map((p) => `${team.name}: ${p.name}`));
     }
+  }
+
+  // Transfert que football-data.org n'a pas encore pris en compte (audit du 14/11/2026 : Seidu
+  // Rennes → Nice, Bodart Lille → Le Havre, Bro Hansen Bodø → PSV, tous de septembre) : le joueur
+  // reste actif dans l'ancien club (football-data le liste encore et le réactive chaque nuit) ET
+  // dans le nouveau. Un pronostic sur l'ancienne ligne ne rapporte jamais rien. Marqué "parti" de
+  // l'ancien club seulement si les deux rosters ESPN tranchent : nom identique (normalisé) dans le
+  // nouveau, absent de l'ancien — "Raúl" (Asencio au Real, García à Osasuna) n'est dans aucun des
+  // deux rosters sous ce nom exact et reste donc intact. Rejoué à chaque passage, après la synchro
+  // football-data qui l'aura réactivé.
+  const teamName = new Map(teams.map((t) => [t.id, t.name]));
+  const { data: activeRows } = await supabase
+    .from("players")
+    .select("id, team_id, name")
+    .in("team_id", [...rosterNamesByTeamId.keys()])
+    .is("left_at", null);
+  const rowsByName = new Map<string, Array<{ id: number; team_id: number; name: string }>>();
+  for (const row of activeRows ?? []) {
+    const key = normalizeName(row.name);
+    rowsByName.set(key, [...(rowsByName.get(key) ?? []), row]);
+  }
+  for (const [key, rows] of rowsByName) {
+    if (new Set(rows.map((r) => r.team_id)).size < 2) continue;
+    const inEspn = rows.filter((r) => rosterNamesByTeamId.get(r.team_id)!.has(key));
+    if (inEspn.length === 0 || inEspn.length === rows.length) continue;
+    const stale = rows.filter((r) => !rosterNamesByTeamId.get(r.team_id)!.has(key));
+    if (!options.dryRun) {
+      const { error } = await supabase
+        .from("players")
+        .update({ left_at: new Date().toISOString() })
+        .in("id", stale.map((r) => r.id));
+      if (error) {
+        result.errors.push(`${rows[0].name}: ${error.message}`);
+        continue;
+      }
+    }
+    result.movedAway.push(
+      `${rows[0].name}: ${stale.map((r) => teamName.get(r.team_id)).join(", ")} → ${inEspn.map((r) => teamName.get(r.team_id)).join(", ")}`
+    );
   }
   return result;
 }
