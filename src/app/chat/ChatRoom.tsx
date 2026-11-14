@@ -143,7 +143,10 @@ export function ChatRoom({
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [gifQuery, setGifQuery] = useState("");
   const [gifResults, setGifResults] = useState<GiphyGif[]>([]);
-  const [gifLoading, setGifLoading] = useState(false);
+  // Recherche pour laquelle gifResults a été chargé (null = rien de valable, ex. panneau rouvert) :
+  // "en chargement" se déduit de l'écart avec gifQuery au lieu d'un setState dans l'effet.
+  const [gifResultsFor, setGifResultsFor] = useState<string | null>(null);
+  const gifLoading = gifResultsFor !== gifQuery;
   const [cameraOpen, setCameraOpen] = useState(false);
   const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
   const [torchSupported, setTorchSupported] = useState(false);
@@ -314,6 +317,7 @@ export function ChatRoom({
   function openGifPicker() {
     clearImage(); // une image et un GIF ne se combinent pas dans le même message
     setGifQuery("");
+    setGifResultsFor(null);
     setGifPickerOpen(true);
   }
 
@@ -328,14 +332,19 @@ export function ChatRoom({
   useEffect(() => {
     if (!gifPickerOpen) return;
     const controller = new AbortController();
-    setGifLoading(true);
     const timer = setTimeout(
       () => {
         fetch(`/api/giphy/search?q=${encodeURIComponent(gifQuery)}`, { signal: controller.signal })
           .then((r) => r.json())
-          .then((data: { gifs?: GiphyGif[] }) => setGifResults(data.gifs ?? []))
-          .catch(() => {})
-          .finally(() => setGifLoading(false));
+          .then((data: { gifs?: GiphyGif[] }) => {
+            setGifResults(data.gifs ?? []);
+            setGifResultsFor(gifQuery);
+          })
+          .catch(() => {
+            // Requête annulée (frappe suivante, fermeture) : la suivante prend le relais. Vraie
+            // erreur : on garde les résultats précédents mais on sort de l'état "chargement".
+            if (!controller.signal.aborted) setGifResultsFor(gifQuery);
+          });
       },
       gifQuery ? 350 : 0
     );
