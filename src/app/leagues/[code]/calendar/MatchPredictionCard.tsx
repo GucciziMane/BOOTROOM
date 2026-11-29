@@ -165,9 +165,19 @@ export function MatchPredictionCard({
     }
   }
 
-  const scorer = scorerId ? [...homePlayers, ...awayPlayers].find((p) => p.id === Number(scorerId)) : undefined;
+  // Carte verrouillée : les points en jeu se calculent sur le prono ENREGISTRÉ (props `initial`),
+  // jamais sur l'état du formulaire — useState ne relit pas `initial` quand un router.refresh
+  // apporte un prono apparu après le premier rendu (vu en prod : prono posé pendant que la page
+  // était ouverte → noms à jour via `initial`, mais "+0" buteur/passeur et "Bon résultat" calculé
+  // sur un 0-0 depuis l'état resté vide).
+  const viewHomeScore = locked ? (initial.predictedHomeScore != null ? String(initial.predictedHomeScore) : "") : homeScore;
+  const viewAwayScore = locked ? (initial.predictedAwayScore != null ? String(initial.predictedAwayScore) : "") : awayScore;
+  const viewScorerId = locked ? (initial.predictedScorerPlayerId != null ? String(initial.predictedScorerPlayerId) : "") : scorerId;
+  const viewAssistId = locked ? (initial.predictedAssistPlayerId != null ? String(initial.predictedAssistPlayerId) : "") : assistId;
+
+  const scorer = viewScorerId ? [...homePlayers, ...awayPlayers].find((p) => p.id === Number(viewScorerId)) : undefined;
   const scorerPoints = scorer ? (scoring.scorerTierPoints[scoring.playerTier[scorer.id]] ?? 0) : 0;
-  const assister = assistId ? [...homePlayers, ...awayPlayers].find((p) => p.id === Number(assistId)) : undefined;
+  const assister = viewAssistId ? [...homePlayers, ...awayPlayers].find((p) => p.id === Number(viewAssistId)) : undefined;
   const assistPoints = assister ? (scoring.assistTierPoints[scoring.playerAssistTier[assister.id]] ?? 0) : 0;
   const playerGroups = groupPlayersByPosition(
     homePlayers,
@@ -188,7 +198,7 @@ export function MatchPredictionCard({
   // résultat décisif (ex. "3-0") avec un tout autre multiplicateur — l'aperçu affichait alors des
   // points bien plus élevés que ceux réellement en jeu (vu en prod : Barcelone favori écrasant
   // contre Santander, +122/+142 affichés au lieu de +3/+23 pour une victoire du favori).
-  const winnerTeamId = predictedWinnerTeamId(Number(homeScore), Number(awayScore), resultOdds.homeTeamId, resultOdds.awayTeamId);
+  const winnerTeamId = predictedWinnerTeamId(Number(viewHomeScore), Number(viewAwayScore), resultOdds.homeTeamId, resultOdds.awayTeamId);
   const correctResultPoints = applyResultOdds(
     scoring.matchCorrectResultNoScore,
     winnerTeamId,
