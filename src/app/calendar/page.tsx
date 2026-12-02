@@ -72,16 +72,32 @@ export default async function CalendarPage() {
       const isNationsLeague = leagueId != null && leagueById.get(leagueId)?.football_data_code === "NL";
       const matchdayWindow = isNationsLeague ? 4 : 1;
 
-      const { data } = await supabase
-        .from("matches")
-        .select(
-          "id, season_id, home_team_id, away_team_id, kickoff_at, status, favorite_team_id, odds_tier, matchday, stage, home_score, away_score, live_clock"
-        )
-        .eq("season_id", seasonId)
-        .in("status", ["scheduled", "live"])
-        .order("matchday", { ascending: true, nullsFirst: false })
-        .order("kickoff_at", { ascending: true })
-        .limit(isNationsLeague ? 80 : 30);
+      const matchColumns =
+        "id, season_id, home_team_id, away_team_id, kickoff_at, status, favorite_team_id, odds_tier, matchday, stage, home_score, away_score, live_clock";
+      // Deuxième requête, en parallèle (pas d'étage réseau en plus) : les matchs qui se jouent
+      // bientôt quelle que soit leur journée. Un match AVANCÉ d'une journée lointaine (cas réel :
+      // 2 matchs de la J23 de Liga joués début décembre, pendant la J15) n'est jamais dans les 30
+      // premières lignes triées par journée ci-dessus — il disparaissait de l'onglet et personne
+      // ne pouvait le pronostiquer.
+      const soonHorizon = new Date(new Date().getTime() + 14 * 24 * 3600_000).toISOString();
+      const [{ data }, { data: soonData }] = await Promise.all([
+        supabase
+          .from("matches")
+          .select(matchColumns)
+          .eq("season_id", seasonId)
+          .in("status", ["scheduled", "live"])
+          .order("matchday", { ascending: true, nullsFirst: false })
+          .order("kickoff_at", { ascending: true })
+          .limit(isNationsLeague ? 80 : 30),
+        supabase
+          .from("matches")
+          .select(matchColumns)
+          .eq("season_id", seasonId)
+          .in("status", ["scheduled", "live"])
+          .lte("kickoff_at", soonHorizon)
+          .order("kickoff_at", { ascending: true })
+          .limit(isNationsLeague ? 80 : 30),
+      ]);
       const rows = data ?? [];
       // La plus PETITE journée qui n'est pas un reliquat, pas juste la plus petite tout court : un
       // match reporté (souvent un seul, déplacé à une autre date) laisse la journée en cours
@@ -114,7 +130,14 @@ export default async function CalendarPage() {
           .filter(([matchday]) => nextMatchday == null || matchday <= nextMatchday + (matchdayWindow - 1))
           .map(([matchday]) => matchday)
       );
-      return nextMatchday != null ? rows.filter((m) => m.matchday != null && matchdaysToShow.has(m.matchday)) : rows.slice(0, 20);
+      if (nextMatchday == null) return rows.slice(0, 20);
+      const shown = rows.filter((m) => m.matchday != null && matchdaysToShow.has(m.matchday));
+      // Matchs avancés : tout match qui se joue avant le dernier match de la fenêtre affichée est
+      // ajouté, même si sa journée est plus lointaine — il est à pronostiquer maintenant.
+      const windowEnd = shown.reduce((max, m) => (m.kickoff_at > max ? m.kickoff_at : max), "");
+      const shownIds = new Set(shown.map((m) => m.id));
+      const advanced = (soonData ?? []).filter((m) => !shownIds.has(m.id) && m.kickoff_at <= windowEnd);
+      return [...shown, ...advanced];
     })
   );
 

@@ -189,10 +189,32 @@ export default async function CalendarPage({ params }: PageProps<"/leagues/[code
     string,
     { matchday: number | null; stage: string | null; dates: Map<string, typeof upcoming> }
   >();
+  // Match avancé : joué plus de 7 jours avant la date médiane de sa journée (cas réel : 2 matchs
+  // de la J23 de Liga joués début décembre). Rangé sous sa journée, il se retrouvait tout en bas
+  // derrière des dizaines de matchs, introuvable — sorti dans un groupe à part, affiché en tête.
+  const ADVANCED_MATCH_GAP_MS = 7 * 24 * 3600_000;
+  const medianKickoffByMatchday = new Map<number, number>();
+  {
+    const kickoffsByMatchday = new Map<number, number[]>();
+    for (const m of allMatches) {
+      if (m.matchday == null) continue;
+      if (!kickoffsByMatchday.has(m.matchday)) kickoffsByMatchday.set(m.matchday, []);
+      kickoffsByMatchday.get(m.matchday)!.push(new Date(m.kickoff_at).getTime());
+    }
+    for (const [matchday, kickoffs] of kickoffsByMatchday) {
+      kickoffs.sort((a, b) => a - b);
+      medianKickoffByMatchday.set(matchday, kickoffs[Math.floor(kickoffs.length / 2)]);
+    }
+  }
+  const isAdvanced = (m: (typeof upcoming)[number]) =>
+    m.matchday != null &&
+    new Date(m.kickoff_at).getTime() < (medianKickoffByMatchday.get(m.matchday) ?? 0) - ADVANCED_MATCH_GAP_MS;
+
   for (const m of upcoming) {
-    const matchdayKey = m.matchday != null ? String(m.matchday) : "—";
+    const advanced = isAdvanced(m);
+    const matchdayKey = advanced ? "advanced" : m.matchday != null ? String(m.matchday) : "—";
     if (!matchdayGroups.has(matchdayKey))
-      matchdayGroups.set(matchdayKey, { matchday: m.matchday, stage: m.stage, dates: new Map() });
+      matchdayGroups.set(matchdayKey, { matchday: advanced ? -1 : m.matchday, stage: m.stage, dates: new Map() });
     const group = matchdayGroups.get(matchdayKey)!;
     const dateKey = formatParisDateTime(m.kickoff_at).split(" à")[0];
     if (!group.dates.has(dateKey)) group.dates.set(dateKey, []);
@@ -257,7 +279,11 @@ export default async function CalendarPage({ params }: PageProps<"/leagues/[code
           <div key={matchdayKey} className="mb-6">
             {matchday != null && (
               <div className="mb-3 flex items-center gap-3">
-                <h3 className="text-lg font-bold">{(stage && KNOCKOUT_STAGE_LABEL[stage]) || `Journée ${matchday}`}</h3>
+                <h3 className="text-lg font-bold">
+                  {matchdayKey === "advanced"
+                    ? "Matchs avancés"
+                    : (stage && KNOCKOUT_STAGE_LABEL[stage]) || `Journée ${matchday}`}
+                </h3>
                 <span className="h-px flex-1 bg-line" />
               </div>
             )}
